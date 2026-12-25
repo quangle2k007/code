@@ -1,0 +1,35 @@
+from itertools import combinations
+
+def h74(m):
+    d1, d2, d3, d4 = m
+    return [d1 ^ d2 ^ d4, d1 ^ d3 ^ d4, d1, d2 ^ d3 ^ d4, d2, d3, d4]
+
+dist = lambda a, b: sum(x != y for x, y in zip(a, b))
+flip = lambda c, pos: [x ^ (i in pos) for i, x in enumerate(c)]
+
+# Sinh toàn bộ 16 từ mã Hamming (7, 4)
+codes = [h74([(v >> i) & 1 for i in range(4)]) for v in range(16)]
+
+# 1. Khoảng cách cực tiểu d = 3
+d = min(dist(a, b) for i, a in enumerate(codes) for b in codes[i + 1:])
+s, t = d - 1, (d - 1) // 2
+
+# 2. Kiểm chứng phát hiện mọi lỗi có trọng số <= d - 1 (tối đa 2 lỗi)
+detect_ok = all(
+    flip(c, pos) not in codes
+    for c in codes
+    for e in range(1, s + 1)
+    for pos in combinations(range(7), e)
+)
+
+# 3. Kiểm chứng sửa mọi lỗi có trọng số <= floor((d-1)/2) (tối đa 1 lỗi)
+correct_ok = all(
+    min(codes, key=lambda x: dist(x, flip(c, pos))) == c
+    for c in codes
+    for e in range(1, t + 1)
+    for pos in combinations(range(7), e)
+)
+
+print(f"Hamming(7,4): d = {d} | phát hiện {s} lỗi | sửa {t} lỗi")
+print("Phát hiện 100% (<= d-1) lỗi:", detect_ok)
+print("Sửa 100% (<=(d-1)//2) lỗi:  ", correct_ok)
