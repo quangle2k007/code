@@ -1,0 +1,22 @@
+valid = lambda x: sum((i + 1) * d for i, d in enumerate(x)) % 11 == 0
+
+base = [0, 3, 0, 6, 4, 0, 6, 1, 5, 2]
+assert valid(base)
+
+# 1. Kiểm tra mọi lỗi sai 1 chữ số (k: 0..9, giá trị mới: 0..10)
+single_ok = all(
+    not valid(base[:k] + [d] + base[k+1:])
+    for k in range(10)
+    for d in range(11 if k == 9 else 10)
+    if d != base[k]
+)
+
+# 2. Kiểm tra mọi lỗi đổi chỗ 2 chữ số kề nhau (k: 0..8)
+swap_ok = all(
+    not valid(base[:k] + [base[k+1], base[k]] + base[k+2:])
+    for k in range(9)
+    if base[k] != base[k+1]
+)
+
+print("Phát hiện 100% lỗi sai 1 chữ số:", single_ok)
+print("Phát hiện 100% lỗi đổi chỗ kề nhau:", swap_ok)
