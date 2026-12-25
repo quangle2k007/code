@@ -1,0 +1,39 @@
+G, r = 0b10011, 4  # G(x) = x^4 + x + 1, bậc r = 4, hệ số tự do = 1
+
+def mod_g(x):
+    while x.bit_length() > r:
+        x ^= G << (x.bit_length() - r - 1)
+    return x
+
+crc = lambda m: mod_g(m << r)
+
+# 1. Phát hiện mọi lỗi cụm độ dài <= r (mọi b có bit đầu/cuối = 1, dịch k vị trí)
+burst_ok = all(
+    mod_g(b << k) != 0
+    for b in range(1, 1 << r) if b & 1
+    for k in range(8)
+)
+
+# 2. Tính tuyến tính trên F2: crc(A ^ B) == crc(A) ^ crc(B)
+linear_ok = all(
+    crc(a ^ b) == (crc(a) ^ crc(b))
+    for a in range(16) for b in range(16)
+)
+
+# 3. Slicing-by-8: tách 8 byte thành 8 phần tử độc lập rồi XOR kết quả
+msg = 0x123456789ABCDEF0
+slice_crc = 0
+for i in range(8):
+    byte = (msg >> (8 * i)) & 0xFF
+    slice_crc ^= crc(byte << (8 * i))
+slice8_ok = (slice_crc == crc(msg))
+
+# 4. Ghép CRC hai khối: crc(M1 || M2) == (crc(M1) * x^len2 mod G) ^ crc(M2)
+m1, m2, n2 = 0xAB, 0xCDEF, 16
+combined = mod_g(crc(m1) << n2) ^ crc(m2)
+combine_ok = (combined == crc((m1 << n2) | m2))
+
+print("Phát hiện 100% lỗi cụm (<= r):", burst_ok)
+print("Ánh xạ tuyến tính trên F2:    ", linear_ok)
+print("Tính đúng slicing-by-8:       ", slice8_ok)
+print("Tính đúng ghép CRC hai khối:  ", combine_ok)
