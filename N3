@@ -1,0 +1,125 @@
+import random
+
+# --- 1. Trường hữu hạn GF(2^8) với đa thức sinh 0x11D ---
+EXP = [0] * 512
+LOG = [0] * 256
+x = 1
+for i in range(255):
+    EXP[i] = x
+    LOG[x] = i
+    x <<= 1
+    if x & 0x100:
+        x ^= 0x11D
+for i in range(255, 512):
+    EXP[i] = EXP[i - 255]
+
+gf_mul = lambda a, b: 0 if a == 0 or b == 0 else EXP[LOG[a] + LOG[b]]
+gf_inv = lambda a: EXP[255 - LOG[a]]
+gf_pow = lambda a, p: EXP[(LOG[a] * p) % 255]
+
+# --- 2. Phép toán đa thức (bậc cao đứng trước) ---
+def p_scale(p, s):
+    return [gf_mul(c, s) for c in p]
+
+def p_add(p, q):
+    r = [0] * max(len(p), len(q))
+    for i in range(len(p)): r[i + len(r) - len(p)] = p[i]
+    for i in range(len(q)): r[i + len(r) - len(q)] ^= q[i]
+    return r
+
+def p_mul(p, q):
+    r = [0] * (len(p) + len(q) - 1)
+    for j, b in enumerate(q):
+        for i, a in enumerate(p):
+            r[i + j] ^= gf_mul(a, b)
+    return r
+
+def p_eval(p, x):
+    y = p[0]
+    for c in p[1:]:
+        y = gf_mul(y, x) ^ c
+    return y
+
+# --- 3. Mã hóa & Giải mã Reed-Solomon (sửa t lỗi + f xóa với 2t + f <= nsym) ---
+def rs_encode(msg: bytes, nsym: int) -> bytes:
+    gen = [1]
+    for i in range(nsym):
+        gen = p_mul(gen, [1, gf_pow(2, i)])
+    out = list(msg) + [0] * nsym
+    for i in range(len(msg)):
+        c = out[i]
+        if c:
+            for j in range(1, len(gen)):
+                out[i + j] ^= gf_mul(gen[j], c)
+    return bytes(msg) + bytes(out[len(msg):])
+
+def rs_decode(rx: bytes, nsym: int, erase_pos=()) -> bytes:
+    msg = list(rx)
+    n = len(msg)
+    synd = [0] + [p_eval(msg, gf_pow(2, i)) for i in range(nsym)]
+    if max(synd) == 0:
+        return bytes(msg[:-nsym])
+
+    # Erasure locator & Forney syndromes
+    e_pos = [n - 1 - p for p in erase_pos]
+    fsynd = list(synd[1:])
+    for p in e_pos:
+        xv = gf_pow(2, p)
+        for j in range(len(fsynd) - 1):
+            fsynd[j] = gf_mul(fsynd[j], xv) ^ fsynd[j + 1]
+
+    # Berlekamp-Massey
+    err_loc, old_loc = [1], [1]
+    for i in range(nsym - len(erase_pos)):
+        delta = fsynd[i]
+        for j in range(1, len(err_loc)):
+            delta ^= gf_mul(err_loc[-(j + 1)], fsynd[i - j])
+        old_loc.append(0)
+        if delta != 0:
+            if len(old_loc) > len(err_loc):
+                new_loc = p_scale(old_loc, delta)
+                old_loc = p_scale(err_loc, gf_inv(delta))
+                err_loc = new_loc
+            err_loc = p_add(err_loc, p_scale(old_loc, delta))
+    err_loc = err_loc[err_loc.index(next(v for v in err_loc if v)):]
+
+    # Tìm vị trí lỗi (Chien search) - ĐÃ SỬA
+    err_pos = [p for p in range(n) if p_eval(err_loc, gf_inv(gf_pow(2, n - 1 - p))) == 0]
+    all_pos = sorted(set(erase_pos) | set(err_pos))
+    coef_pos = [n - 1 - p for p in all_pos]
+
+    # Đa thức định vị & đánh giá lỗi (Forney)
+    loc = [1]
+    for p in coef_pos:
+        loc = p_add(loc, p_mul(loc, [gf_pow(2, p), 0]))
+    eval_p = p_mul(synd[::-1], loc)[-(nsym + 1):]
+
+    X = [gf_pow(2, p) for p in coef_pos]
+    for i, Xi in enumerate(X):
+        Xi_inv = gf_inv(Xi)
+        den = 1
+        for j, Xj in enumerate(X):
+            if j != i:
+                den = gf_mul(den, 1 ^ gf_mul(Xi_inv, Xj))
+        num = gf_mul(Xi, p_eval(eval_p, Xi_inv))
+        msg[all_pos[i]] ^= gf_mul(num, gf_inv(den))
+
+    return bytes(msg[:-nsym])
+
+# --- 4. Kiểm chứng nhanh ---
+N, K, NS, TRIALS = 255, 223, 32, 100
+ok = True
+for _ in range(TRIALS):
+    msg = random.randbytes(K)
+    cw = rs_encode(msg, NS)
+    t = random.randint(0, NS // 2)
+    f = random.randint(0, NS - 2 * t)
+    idx = random.sample(range(N), t + f)
+    tp, ep, rx = idx[:t], idx[t:], bytearray(cw)
+    for p in tp + ep:
+        rx[p] ^= random.randint(1, 255)
+    if rs_decode(rx, NS, ep) != msg:
+        ok = False
+        break
+
+print(f"RS(255,223) giải mã đúng 100% ({TRIALS} mẫu): {ok}")
