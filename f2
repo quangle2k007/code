@@ -1,0 +1,32 @@
+# Hamming (7, 4)
+def ham7_enc(d):
+    a, b, c, e = (d >> 3) & 1, (d >> 2) & 1, (d >> 1) & 1, d & 1
+    return (a^b^e) | ((a^c^e)<<1) | (a<<2) | ((b^c^e)<<3) | (b<<4) | (c<<5) | (e<<6)
+
+def _syn(c):
+    b = [(c >> i) & 1 for i in range(7)]
+    return (b[0]^b[2]^b[4]^b[6]) | ((b[1]^b[2]^b[5]^b[6])<<1) | ((b[3]^b[4]^b[5]^b[6])<<2)
+
+_ext = lambda c: (((c>>2)&1)<<3) | (((c>>4)&1)<<2) | (((c>>5)&1)<<1) | ((c>>6)&1)
+
+def ham7_dec(c):
+    s = _syn(c)
+    return (_ext(c), "ok", None) if s == 0 else (_ext(c ^ (1 << (s - 1))), "corrected", s)
+
+# Hamming mở rộng (8, 4)
+ham8_enc = lambda d: (c := ham7_enc(d)) | ((c.bit_count() & 1) << 7)
+
+def ham8_dec(c):
+    c7, s, p = c & 0x7F, _syn(c & 0x7F), c.bit_count() & 1
+    if s == 0 and p == 0: return (_ext(c7), "ok", None)
+    if s != 0 and p == 1: return (_ext(c7 ^ (1 << (s - 1))), "corrected", s)
+    if s == 0 and p == 1: return (_ext(c7), "corrected", 8)
+    return (None, "double_error", None)
+
+if __name__ == "__main__":
+    d = 0b1010
+    c7, c8 = ham7_enc(d), ham8_enc(d)
+    print("H(7,4) gốc:   ", format(c7, "07b"), "->", ham7_dec(c7))
+    print("H(7,4) 1 lỗi: ", format(c7 ^ 0b0000100, "07b"), "->", ham7_dec(c7 ^ 0b0000100))
+    print("H(8,4) 1 lỗi: ", format(c8 ^ 0b00000100, "08b"), "->", ham8_dec(c8 ^ 0b00000100))
+    print("H(8,4) 2 lỗi: ", format(c8 ^ 0b00100100, "08b"), "->", ham8_dec(c8 ^ 0b00100100))
