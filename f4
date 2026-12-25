@@ -1,0 +1,85 @@
+class RS:
+    def __init__(self, n, k, fcr=0, prim=0x11D):
+        self.n, self.k, self.ns, self.fcr = n, k, n - k, fcr
+        self.exp, self.log, x = [0] * 512, [0] * 256, 1
+        for i in range(255):
+            self.exp[i], self.log[x] = x, i
+            x = (x << 1) ^ prim if x & 128 else x << 1
+        self.exp[255:] = self.exp[:257]
+        self.gen = [1]
+        for i in range(self.ns):
+            self.gen = self.pmul(self.gen, [1, self.exp[fcr + i]])
+
+    mul = lambda s, a, b: 0 if not (a and b) else s.exp[s.log[a] + s.log[b]]
+    inv = lambda s, a: s.exp[255 - s.log[a]]
+
+    def padd(s, p, q):
+        r = [0] * max(len(p), len(q))
+        for i, c in enumerate(p): r[i + len(r) - len(p)] ^= c
+        for i, c in enumerate(q): r[i + len(r) - len(q)] ^= c
+        return r
+
+    def pmul(s, p, q):
+        r = [0] * (len(p) + len(q) - 1)
+        for i, a in enumerate(p):
+            for j, b in enumerate(q): r[i + j] ^= s.mul(a, b)
+        return r
+
+    def peval(s, p, x):
+        y = 0
+        for c in p: y = s.mul(y, x) ^ c
+        return y
+
+    def encode(s, d: bytes) -> bytes:
+        b = list(d) + [0] * s.ns
+        for i in range(s.k):
+            if b[i]:
+                for j in range(1, len(s.gen)): b[i + j] ^= s.mul(s.gen[j], b[i])
+        return bytes(d) + bytes(b[s.k:])
+
+    def decode(s, rx: bytes, erasures=None) -> bytes:
+        m, ep = bytearray(rx), sorted(set(erasures or []))
+        sy = [s.peval(list(m), s.exp[s.fcr + i]) for i in range(s.ns)]
+        if not any(sy): return bytes(m[:s.k])
+        # Forney syndromes
+        fs = list(sy)
+        for p in ep:
+            x = s.exp[s.n - 1 - p]
+            for i in range(len(fs) - 1): fs[i] = s.mul(fs[i], x) ^ fs[i + 1]
+        # Berlekamp-Massey
+        el, ol = [1], [1]
+        for i in range(s.ns - len(ep)):
+            d = fs[i]
+            for j in range(1, len(el)): d ^= s.mul(el[-(j + 1)], fs[i - j])
+            ol.append(0)
+            if d:
+                if len(ol) > len(el):
+                    el, ol = [s.mul(c, d) for c in ol], [s.mul(c, s.inv(d)) for c in el]
+                el = s.padd(el, [s.mul(c, d) for c in ol])
+        while len(el) > 1 and el[0] == 0: el.pop(0)
+        if (len(el) - 1) * 2 + len(ep) > s.ns: raise ValueError("Quá số lỗi sửa được")
+        # Chien search & Forney
+        ap = sorted(set(ep + [p for p in range(s.n) if s.peval(el, s.inv(s.exp[s.n - 1 - p])) == 0]))
+        loc = [1]
+        for p in ap: loc = s.pmul(loc, [s.exp[s.n - 1 - p], 1])
+        om, X = s.pmul(sy[::-1], loc)[-s.ns:], [s.exp[s.n - 1 - p] for p in ap]
+        for i, p in enumerate(ap):
+            xi, den = s.inv(X[i]), 1
+            for j, xj in enumerate(X):
+                if j != i: den = s.mul(den, 1 ^ s.mul(xi, xj))
+            y = s.peval(om, xi)
+            if s.fcr: y = s.mul(y, s.exp[(255 - s.fcr * (s.n - 1 - p)) % 255])
+            m[p] ^= s.mul(y, s.inv(den))
+        return bytes(m[:s.k])
+
+qr_ecc = lambda data, ec_len: RS(len(data) + ec_len, len(data)).encode(data)[len(data):]
+
+if __name__ == "__main__":
+    rs = RS(n=10, k=6)
+    cw = bytearray(rs.encode(b"Python"))
+    print("Từ mã gốc: ", cw.hex())
+    cw[1] ^= 0xAA  # 1 lỗi
+    cw[4] ^= 0x33  # 1 xóa (2*1 + 1 <= 4)
+    print("Bị lỗi:    ", cw.hex())
+    print("Giải mã:   ", rs.decode(bytes(cw), erasures=[4]).decode())
+    print("QR ECC(7): ", qr_ecc(b"Hello", 7).hex())
