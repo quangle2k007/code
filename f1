@@ -1,0 +1,53 @@
+_c = lambda s: "".join(x for x in s if x.isalnum()).upper()
+_in = lambda s: int("".join(str(ord(x) - 55) if x.isalpha() else x for x in s))
+
+# ISBN-10, EAN-13, ISBN-13, Luhn, IBAN
+def isbn10_gen(p): p = _c(p); v = sum((i + 1) * int(x) for i, x in enumerate(p)) % 11; return p + ("X" if v == 10 else str(v))
+def isbn10_ok(s): s = _c(s); return len(s) == 10 and s[:9].isdigit() and s == isbn10_gen(s[:9])
+
+def ean13_gen(p): p = _c(p); return p + str(-sum(int(x) * (1 if i % 2 == 0 else 3) for i, x in enumerate(p)) % 10)
+def ean13_ok(s): s = _c(s); return len(s) == 13 and s.isdigit() and s == ean13_gen(s[:12])
+
+isbn13_gen = ean13_gen
+def isbn13_ok(s): s = _c(s); return s.startswith(("978", "979")) and ean13_ok(s)
+
+def luhn_gen(p): p = _c(p); return p + str(-sum((int(x) * 2 - 9 if int(x) > 4 else int(x) * 2) if i % 2 == 0 else int(x) for i, x in enumerate(p[::-1])) % 10)
+def luhn_ok(s): s = _c(s); return len(s) > 1 and s.isdigit() and s == luhn_gen(s[:-1])
+
+def iban_gen(cc, b): cc, b = cc.upper(), _c(b); return f"{cc}{98 - _in(b + cc + '00') % 97:02d}{b}"
+def iban_ok(s): s = _c(s); return len(s) > 4 and s[:2].isalpha() and _in(s[4:] + s[:4]) % 97 == 1
+
+# Verhoeff (D5)
+_D = [[(i+j)%5 if i<5 and j<5 else (i-j)%5+5 if i<5 else (i+j)%5+5 if j<5 else (i-j)%5 for j in range(10)] for i in range(10)]
+_P = [[0,1,2,3,4,5,6,7,8,9]]
+for _ in range(7): _P.append([_P[-1][x] for x in [1,5,7,6,2,8,3,0,9,4]])
+_INV = [0,4,3,2,1,5,6,7,8,9]
+def verhoeff_gen(p):
+    p, c = _c(p), 0
+    for i, x in enumerate(p[::-1]): c = _D[c][_P[(i+1)%8][int(x)]]
+    return p + str(_INV[c])
+def verhoeff_ok(s):
+    s, c = _c(s), 0
+    if len(s) < 2 or not s.isdigit(): return False
+    for i, x in enumerate(s[::-1]): c = _D[c][_P[i%8][int(x)]]
+    return c == 0
+
+# Damm (bổ sung)
+_DM = [[int(y) for y in r] for r in "0317598642 7092154863 4206871359 1750983426 6123045978 3674209581 5869720134 8945362017 9438617205 2581436790".split()]
+def damm_gen(p):
+    p, c = _c(p), 0
+    for x in p: c = _DM[c][int(x)]
+    return p + str(c)
+def damm_ok(s): s = _c(s); return len(s) > 1 and s.isdigit() and s == damm_gen(s[:-1])
+
+if __name__ == "__main__":
+    for name, code, ok in [
+        ("ISBN-10", isbn10_gen("030640615"), isbn10_ok),
+        ("ISBN-13", isbn13_gen("978030640615"), isbn13_ok),
+        ("EAN-13", ean13_gen("400638133393"), ean13_ok),
+        ("Luhn", luhn_gen("7992739871"), luhn_ok),
+        ("IBAN", iban_gen("GB", "WEST12345698765432"), iban_ok),
+        ("Verhoeff", verhoeff_gen("236"), verhoeff_ok),
+        ("Damm", damm_gen("572"), damm_ok),
+    ]:
+        print(f"{name:8s} | {code:22s} | {ok(code)}")
