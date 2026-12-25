@@ -1,0 +1,91 @@
+import ast
+import inspect
+import trace
+import unittest
+import zlib
+
+
+# --- Các hàm cốt lõi của thư viện codeguard ---
+def luhn_ok(s: str) -> bool:
+    if not s.isdigit() or len(s) < 2:
+        return False
+    tot = 0
+    for i, d in enumerate(reversed(s)):
+        v = int(d) * 2 if i % 2 else int(d)
+        tot += v - 9 if v > 9 else v
+    return tot % 10 == 0
+
+
+def isbn10_ok(s: str) -> bool:
+    t = s.replace("-", "").upper()
+    if len(t) != 10 or not t[:9].isdigit():
+        return False
+    if not (t[9].isdigit() or t[9] == "X"):
+        return False
+    return sum((10 - i) * (10 if c == "X" else int(c)) for i, c in enumerate(t)) % 11 == 0
+
+
+def ean13_ok(s: str) -> bool:
+    if not s.isdigit() or len(s) != 13:
+        return False
+    return sum(int(d) * (1 if i % 2 == 0 else 3) for i, d in enumerate(s)) % 10 == 0
+
+
+def crc32_hex(s: str) -> str:
+    return f"0x{zlib.crc32(s.encode('utf-8')) & 0xFFFFFFFF:08X}"
+
+
+# --- Bộ kiểm thử đơn vị (unittest) ---
+class TestCodeguard(unittest.TestCase):
+    def test_luhn(self):
+        self.assertTrue(luhn_ok("79927398713"))
+        self.assertFalse(luhn_ok("79927398714"))
+        self.assertFalse(luhn_ok("abc"))
+
+    def test_isbn10(self):
+        self.assertTrue(isbn10_ok("0-306-40615-2"))
+        self.assertTrue(isbn10_ok("0-8044-2957-X"))
+        self.assertFalse(isbn10_ok("0-306-40615-3"))
+        self.assertFalse(isbn10_ok("123"))
+        self.assertFalse(isbn10_ok("030640615Z"))
+
+    def test_ean13(self):
+        self.assertTrue(ean13_ok("4006381333931"))
+        self.assertFalse(ean13_ok("4006381333932"))
+        self.assertFalse(ean13_ok("12345"))
+
+    def test_crc32(self):
+        self.assertEqual(crc32_hex("123456789"), "0xCBF43926")
+
+
+def measure_coverage(funcs):
+    # Thu thập các dòng thực thi của từng hàm bằng AST
+    target_lines = set()
+    for fn in funcs:
+        src, start = inspect.getsourcelines(fn)
+        tree = ast.parse("".join(src))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.stmt) and hasattr(node, "lineno"):
+                target_lines.add(start + node.lineno - 1)
+
+    # Chạy unittest dưới bộ theo dõi trace
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestCodeguard)
+    runner = unittest.TextTestRunner(verbosity=2)
+    tracer = trace.Trace(count=1, trace=0)
+    tracer.runfunc(runner.run, suite)
+
+    executed = {
+        ln for (fname, ln), cnt in tracer.results().counts.items()
+        if fname == __file__ and cnt > 0 and ln in target_lines
+    }
+    cov = (len(executed) / len(target_lines)) * 100
+    missing = sorted(target_lines - executed)
+
+    print(f"\n--- BÁO CÁO ĐỘ PHỦ (N4) ---")
+    print(f"Số dòng thực thi: {len(executed)}/{len(target_lines)}")
+    print(f"Độ phủ kiểm thử : {cov:.2f}%  -> {'ĐẠT (>= 90%)' if cov >= 90 else 'CHƯA ĐẠT'}")
+    print(f"Dòng chưa chạy  : {missing}")
+
+
+if __name__ == "__main__":
+    measure_coverage([luhn_ok, isbn10_ok, ean13_ok, crc32_hex])
