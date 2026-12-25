@@ -1,0 +1,53 @@
+mport os, struct, time, zlib
+
+T = [[0] * 256 for _ in range(8)]
+for i in range(256):
+    c = i
+    for _ in range(8): c = (c >> 1) ^ 0xEDB88320 if c & 1 else c >> 1
+    T[0][i] = c
+for s in range(1, 8):
+    for i in range(256): T[s][i] = (T[s - 1][i] >> 8) ^ T[0][T[s - 1][i] & 0xFF]
+
+def crc_byte(data):
+    c, t0 = 0xFFFFFFFF, T[0]
+    for b in data: c = t0[(c ^ b) & 0xFF] ^ (c >> 8)
+    return c ^ 0xFFFFFFFF
+
+def crc_s8(data):
+    c, n, i, (t0, t1, t2, t3, t4, t5, t6, t7) = 0xFFFFFFFF, len(data), 0, T
+    while i + 8 <= n:
+        lo, hi = struct.unpack_from("<II", data, i); c ^= lo
+        c = (t7[c & 255] ^ t6[c >> 8 & 255] ^ t5[c >> 16 & 255] ^ t4[c >> 24] ^
+             t3[hi & 255] ^ t2[hi >> 8 & 255] ^ t1[hi >> 16 & 255] ^ t0[hi >> 24])
+        i += 8
+    while i < n: c = t0[(c ^ data[i]) & 255] ^ (c >> 8); i += 1
+    return c ^ 0xFFFFFFFF
+
+rev = lambda x, w: int(f"{x:0{w}b}"[::-1], 2)
+def crc_any(d, w, poly, init, ri, ro, xo):
+    m, top, c = (1 << w) - 1, 1 << (w - 1), init
+    for b in d:
+        c ^= (rev(b, 8) if ri else b) << (w - 8)
+        for _ in range(8): c = ((c << 1) ^ poly if c & top else c << 1) & m
+    return (rev(c, w) if ro else c) ^ xo
+
+# 30 mô hình RevEng: (width, poly, init, refin, refout, xorout, check)
+M = [
+    (8,0x07,0,0,0,0,0xF4),(8,0x9B,0xFF,0,0,0,0xDA),(8,0x39,0,1,1,0,0x15),(8,0xD5,0,0,0,0,0xBC),(8,0x1D,0xFF,1,1,0,0x97),
+    (8,0x07,0,0,0,0x55,0xA1),(8,0x31,0,1,1,0,0xA1),(8,0x07,0xFF,1,1,0,0xD0),(8,0x9B,0,1,1,0,0x25),(16,0x8005,0,1,1,0,0xBB3D),
+    (16,0x1021,0x1D0F,0,0,0,0xE5CC),(16,0x8005,0,0,0,0,0xFEE8),(16,0x1021,0xFFFF,0,0,0,0x29B1),(16,0x8005,0x800D,0,0,0,0x9ECF),
+    (16,0x3D65,0,1,1,0xFFFF,0xEA82),(16,0x3D65,0,0,0,0xFFFF,0xC2B7),(16,0x1021,0xFFFF,0,0,0xFFFF,0xD64E),
+    (16,0x1021,0,1,1,0,0x2189),(16,0x8005,0,1,1,0xFFFF,0x44C2),(16,0x1021,0xFFFF,1,1,0,0x6F91),(16,0x8005,0xFFFF,1,1,0,0x4B37),
+    (16,0x8BB7,0,0,0,0,0xD0DB),(16,0x8005,0xFFFF,1,1,0xFFFF,0xB4C8),(16,0x1021,0xFFFF,1,1,0xFFFF,0x906E),(16,0x1021,0,0,0,0,0x31C3),
+    (32,0x04C11DB7,0xFFFFFFFF,1,1,0xFFFFFFFF,0xCBF43926),(32,0x04C11DB7,0xFFFFFFFF,0,0,0xFFFFFFFF,0xFC891918),
+    (32,0x1EDC6F41,0xFFFFFFFF,1,1,0xFFFFFFFF,0xE3069283),(32,0x04C11DB7,0xFFFFFFFF,1,1,0,0x340BC6D9),(32,0x04C11DB7,0xFFFFFFFF,0,0,0,0x0376E6E7),
+]
+
+N = 1_000_000  # giảm thành 10_000 nếu muốn test nhanh
+print("Khớp zlib:", all(crc_s8(s) == (zlib.crc32(s) & 0xFFFFFFFF) for s in (os.urandom(i % 24) for i in range(N))))
+print("Khớp 30 RevEng:", all(crc_any(b"123456789", *p[:-1]) == p[-1] for p in M))
+
+buf = os.urandom(4 << 20)
+bench = lambda f: (t := time.perf_counter(), f(buf), f(buf), len(buf) * 2 / (time.perf_counter() - t) / 1e6)[-1]
+vb, vs, vz = bench(crc_byte), bench(crc_s8), bench(zlib.crc32)
+print(f"MB/s -> byte: {vb:.1f} | s8: {vs:.1f} | zlib: {vz:.1f} | s8/byte: {vs/vb:.2f}x | s8/zlib: {vs/vz:.4f}x")
