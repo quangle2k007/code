@@ -1,0 +1,68 @@
+from itertools import combinations, product
+
+N, K, NS, PRIM = 7, 3, 4, 0xB  # RS(7,3) trên F_{2^3}: x^3 + x + 1
+EXP = [1]
+for _ in range(6):
+    v = EXP[-1] << 1
+    EXP.append(v ^ PRIM if v & 8 else v)
+EXP *= 2
+LOG = {v: i for i, v in enumerate(EXP[:7])}
+
+mul = lambda a, b: 0 if not (a and b) else EXP[LOG[a] + LOG[b]]
+inv = lambda a: EXP[7 - LOG[a]]
+
+def pmul(p, q):
+    r = [0] * (len(p) + len(q) - 1)
+    for i, a in enumerate(p):
+        for j, b in enumerate(q): r[i + j] ^= mul(a, b)
+    return r
+
+def peval(p, x):
+    y = 0
+    for c in reversed(p): y = mul(y, x) ^ c
+    return y
+
+G = [1]
+for i in range(NS): G = pmul(G, [EXP[i], 1])
+
+def encode(msg):
+    b = [0] * NS + list(msg)
+    for i in range(N - 1, NS - 1, -1):
+        if b[i]:
+            for j, g in enumerate(G): b[i - NS + j] ^= mul(b[i], g)
+    return b[:NS] + list(msg)
+
+def decode(rx, ep=()):
+    r, S = list(rx), [peval(rx, EXP[i]) for i in range(NS)]
+    if not any(S): return r[NS:]
+    gam = [1]
+    for p in ep: gam = pmul(gam, [1, EXP[p]])
+    T, C, B, L, m, b = pmul(gam, S)[:NS], [1], [1], 0, 1, 1
+    for u in range(NS - len(ep)):  # Berlekamp-Massey
+        d = T[len(ep) + u]
+        for j in range(1, L + 1): d ^= mul(C[j], T[len(ep) + u - j])
+        if not d: m += 1; continue
+        old, cf = C[:], mul(d, inv(b))
+        C += [0] * max(0, len(B) + m - len(C))
+        for j, v in enumerate(B): C[j + m] ^= mul(cf, v)
+        if 2 * L <= u: L, B, b, m = u + 1 - L, old, d, 1
+        else: m += 1
+    psi = pmul(C, gam)
+    om, dp = pmul(psi, S)[:NS], [psi[i] if i % 2 else 0 for i in range(1, len(psi))]
+    pos = list(ep) + [p for p in range(N) if p not in ep and peval(C, inv(EXP[p])) == 0]
+    for p in pos:  # Chien + Forney
+        xi = inv(EXP[p])
+        r[p] ^= mul(mul(EXP[p], peval(om, xi)), inv(peval(dp, xi)))
+    return r[NS:]
+
+d_min = min(sum(v != 0 for v in encode(m)) for m in product(range(8), repeat=K) if any(m))
+msg, cw = [3, 5, 2], encode([3, 5, 2])
+ok = all(
+    decode([v ^ (i in ep) ^ (6 * (i in tp)) for i, v in enumerate(cw)], ep) == msg
+    for t in range(NS // 2 + 1)
+    for f in range(NS - 2 * t + 1)
+    for ep in combinations(range(N), f)
+    for tp in combinations([i for i in range(N) if i not in ep], t)
+)
+print(f"RS({N},{K}): d = {d_min} == n-k+1 ({d_min == N - K + 1})")
+print("Sửa 100% (t lỗi, f xóa) với 2t+f <= n-k:", ok)
