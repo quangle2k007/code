@@ -1,0 +1,76 @@
+def _ref(v, n):
+    r = 0
+    for _ in range(n): r = (r << 1) | (v & 1); v >>= 1
+    return r
+
+class CRC:
+    def __init__(self, w, poly, init, refin, refout, xorout):
+        self.w, self.poly, self.init = w, poly, init
+        self.refin, self.refout, self.xorout, self.m = refin, refout, xorout, (1 << w) - 1
+        rp = _ref(poly, w) if refin else poly
+        self.t = []
+        for i in range(256):
+            c = i if refin else i << max(w - 8, 0)
+            for _ in range(8):
+                c = ((c >> 1) ^ rp if c & 1 else c >> 1) if refin else (((c << 1) ^ poly) if c & (1 << (w - 1)) else (c << 1))
+            self.t.append(c & self.m)
+        self.s8 = [self.t] if w == 32 and refin else None
+        if self.s8:
+            for _ in range(7):
+                self.s8.append([(x >> 8) ^ self.t[x & 255] for x in self.s8[-1]])
+
+    def bit(self, data: bytes) -> int:
+        c = self.init
+        for b in data:
+            c ^= (_ref(b, 8) if self.refin else b) << max(self.w - 8, 0)
+            for _ in range(8):
+                c = (((c << 1) ^ self.poly) if c & (1 << (self.w - 1)) else (c << 1)) & self.m
+        return ((_ref(c, self.w) if self.refout else c) ^ self.xorout) & self.m
+
+    def byte(self, data: bytes) -> int:
+        c = _ref(self.init, self.w) if self.refin else self.init
+        for b in data:
+            c = ((c >> 8) ^ self.t[(c ^ b) & 255]) if self.refin else (((c << 8) ^ self.t[((c >> (self.w - 8)) ^ b) & 255]) & self.m)
+        return ((_ref(c, self.w) if self.refout != self.refin else c) ^ self.xorout) & self.m
+
+    def slice8(self, data: bytes) -> int:
+        if not self.s8: return self.byte(data)
+        t0, t1, t2, t3, t4, t5, t6, t7 = self.s8
+        c, i, n, mv = _ref(self.init, 32), 0, len(data), memoryview(data)
+        while i + 8 <= n:
+            w0 = int.from_bytes(mv[i:i+4], "little") ^ c
+            w1 = int.from_bytes(mv[i+4:i+8], "little")
+            c = (t7[w0 & 255] ^ t6[(w0 >> 8) & 255] ^ t5[(w0 >> 16) & 255] ^ t4[w0 >> 24]
+                 ^ t3[w1 & 255] ^ t2[(w1 >> 8) & 255] ^ t1[(w1 >> 16) & 255] ^ t0[w1 >> 24])
+            i += 8
+        while i < n:
+            c = (c >> 8) ^ t0[(c ^ data[i]) & 255]; i += 1
+        return (c ^ self.xorout) & self.m
+
+def crc32_combine(c1, c2, len2, poly=0x04C11DB7):
+    def mv(m, v):
+        r = 0
+        for row in m:
+            if v & 1: r ^= row
+            v >>= 1
+        return r
+    sq = lambda a, b: [a.__setitem__(i, mv(b, r)) for i, r in enumerate(b)]
+    odd, even = [_ref(poly, 32)] + [1 << i for i in range(31)], [0] * 32
+    sq(even, odd); sq(odd, even)
+    while len2 > 0:
+        sq(even, odd)
+        if len2 & 1: c1 = mv(even, c1)
+        len2 >>= 1
+        if not len2: break
+        sq(odd, even)
+        if len2 & 1: c1 = mv(odd, c1)
+        len2 >>= 1
+    return (c1 ^ c2) & 0xFFFFFFFF
+
+if __name__ == "__main__":
+    crc32 = CRC(32, 0x04C11DB7, 0xFFFFFFFF, True, True, 0xFFFFFFFF)
+    print(f"bit:     0x{crc32.bit(b'123456789'):08X}")
+    print(f"byte:    0x{crc32.byte(b'123456789'):08X}")
+    print(f"slice8:  0x{crc32.slice8(b'123456789'):08X}")
+    c1, c2 = crc32.byte(b"1234"), crc32.byte(b"56789")
+    print(f"combine: 0x{crc32_combine(c1, c2, 5):08X}")
