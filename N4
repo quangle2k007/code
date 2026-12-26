@@ -59,13 +59,13 @@ class TestCodeguard(unittest.TestCase):
 
 
 def measure_coverage(funcs):
-    # Thu thập các dòng thực thi của từng hàm bằng AST
+    # Thu thập các dòng thực thi của từng hàm bằng AST (bỏ qua dòng khai báo def)
     target_lines = set()
     for fn in funcs:
         src, start = inspect.getsourcelines(fn)
         tree = ast.parse("".join(src))
         for node in ast.walk(tree):
-            if isinstance(node, ast.stmt) and hasattr(node, "lineno"):
+            if isinstance(node, ast.stmt) and not isinstance(node, ast.FunctionDef) and hasattr(node, "lineno"):
                 target_lines.add(start + node.lineno - 1)
 
     # Chạy unittest dưới bộ theo dõi trace
@@ -89,3 +89,6 @@ def measure_coverage(funcs):
 
 if __name__ == "__main__":
     measure_coverage([luhn_ok, isbn10_ok, ean13_ok, crc32_hex])
+    
+    
+    
